@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Smart Factory Operations</title>
+  <style>
+    :root { color-scheme: dark; --bg:#10171d; --panel:#18232c; --line:#2a3b47; --muted:#9aabb6; --ink:#e9f1f5; --green:#43d19e; --amber:#ffbf5b; --red:#ff6b6b; --blue:#7fc8ff; }
+    * { box-sizing:border-box } body { margin:0; background:var(--bg); color:var(--ink); font:14px/1.45 Segoe UI,Arial,sans-serif }
+    header { padding:22px 28px; border-bottom:1px solid var(--line); display:flex; justify-content:space-between; align-items:center; gap:20px }
+    h1 { font-size:20px; margin:0 } h2 { font-size:15px; margin:0 0 14px } .sub,.muted { color:var(--muted) }
+    .banner { border:1px solid var(--line); border-radius:999px; padding:7px 12px; color:var(--amber); font-weight:700; white-space:nowrap }
+    main { max-width:1440px; margin:auto; padding:22px; display:grid; grid-template-columns:minmax(0,2fr) minmax(310px,1fr); gap:18px }
+    .panel { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:17px; min-width:0 }
+    .machines { display:grid; grid-template-columns:repeat(auto-fit,minmax(250px,1fr)); gap:12px }
+    .machine { border:1px solid var(--line); border-radius:10px; padding:13px; background:#131d24 }
+    .machine-head,.row { display:flex; justify-content:space-between; align-items:center; gap:10px }
+    .machine h3 { font-size:14px; margin:0 } .status { font-size:11px; text-transform:uppercase; letter-spacing:.07em; color:var(--green) }
+    canvas { display:block; width:100%; height:105px; margin:9px 0 }
+    .metrics { display:grid; grid-template-columns:1fr 1fr; gap:6px; font-size:12px } .metrics span:last-child { text-align:right; color:var(--blue) }
+    label { display:block; color:var(--muted); margin:9px 0 4px } select,button { background:#0f171d; color:var(--ink); border:1px solid var(--line); border-radius:7px; padding:9px }
+    select { width:100% } button { cursor:pointer; font-weight:600 } button:hover { border-color:var(--blue) }
+    .primary { background:#174a43; border-color:#277f69 } .danger { background:#4b282b; border-color:#824246 }
+    .incident { padding:12px 0; border-top:1px solid var(--line) } .incident:first-child { border-top:0 }
+    .pill { border-radius:999px; padding:3px 8px; font-size:10px; font-weight:bold; background:#263741 }
+    .pending { color:var(--amber) } .executed { color:var(--green) } .rejected { color:var(--red) }
+    .timeline { margin:9px 0; padding-left:16px; color:var(--muted); font-size:11px } .timeline li { margin:4px 0 }
+    .actions { display:flex; gap:8px } .feed { height:300px; overflow:auto; font:11px/1.5 Consolas,monospace }
+    .event { border-top:1px solid #23333d; padding:7px 0; overflow-wrap:anywhere } .event:first-child { border-top:0 }
+    .event strong { color:var(--blue) } .notice { padding:12px; color:var(--muted) }
+    .right { display:grid; align-content:start; gap:18px }
+    .twin-map { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px; padding:13px; border:1px dashed #49606d; border-radius:9px; background:linear-gradient(0deg,#162128 49%,#263640 50%,#162128 51%); }
+    .twin-node { text-align:center; border:1px solid var(--line); border-radius:8px; padding:12px 6px; background:#111a20; font-size:11px }
+    .twin-node i { display:block; width:30px; height:30px; margin:0 auto 8px; border-radius:6px; background:var(--green); box-shadow:0 0 15px currentColor; }
+    @media(max-width:900px) { main { grid-template-columns:1fr } header { padding:17px; align-items:flex-start; flex-direction:column } }
+  </style>
+</head>
+<body>
+  <header><div><h1>Smart Factory Operations</h1><div class="sub">Agent monitoring · predictive maintenance · human-guided response</div></div><div class="banner" id="modeBanner">Checking model mode…</div></header>
+  <main>
+    <div style="display:grid;align-content:start;gap:18px"><section class="panel"><div class="row"><h2>Machine telemetry</h2><span class="muted">Temperature history · live</span></div><div class="machines" id="machines"></div></section><section class="panel"><div class="row"><h2>OpenUSD digital twin</h2><span class="muted" id="twinBackend">Connecting…</span></div><div class="twin-map" id="twinMap"></div></section></div>
+    <div class="right">
+      <section class="panel"><h2>Inject a fault</h2><label for="machineSelect">Machine</label><select id="machineSelect"></select><label for="faultSelect">Fault type</label><select id="faultSelect"><option value="overheating">Overheating</option><option value="bearing_wear">Bearing wear</option><option value="overcurrent">Overcurrent</option></select><div style="margin-top:12px"><button class="primary" id="injectButton">Inject fault</button> <span class="muted" id="faultNotice"></span></div></section>
+      <section class="panel"><h2>Incidents</h2><div id="incidents" class="notice">Waiting for incidents…</div></section>
+      <section class="panel"><h2>Agent conversation</h2><div class="feed" id="feed"><div class="notice">Connecting to the event stream…</div></div></section>
+    </div>
+  </main>
+  <script>
+    const historyByMachine = {};
+    const machineColors = ['#43d19e','#7fc8ff','#ffbf5b'];
+    const $ = id => document.getElementById(id);
+    const escapeHtml = value => String(value ?? '').replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
+    function drawChart(canvas, values, color) {
+      const dpr = window.devicePixelRatio || 1, rect = canvas.getBoundingClientRect();
+      canvas.width = rect.width*dpr; canvas.height = rect.height*dpr;
+      const ctx = canvas.getContext('2d'); ctx.scale(dpr,dpr); const w=rect.width,h=rect.height;
+      ctx.strokeStyle='#2a3b47'; ctx.lineWidth=1; ctx.beginPath(); ctx.moveTo(0,h-17); ctx.lineTo(w,h-17); ctx.stroke();
+      if(values.length<2) return; const min=Math.min(...values)-2,max=Math.max(...values)+2,range=Math.max(max-min,1);
+      ctx.strokeStyle=color; ctx.lineWidth=2; ctx.beginPath();
+      values.forEach((v,i)=>{const x=i*w/(values.length-1),y=h-20-(v-min)/(range)*(h-31); i?ctx.lineTo(x,y):ctx.moveTo(x,y)});ctx.stroke();
+      ctx.fillStyle='#9aabb6';ctx.font='10px Segoe UI';ctx.fillText(`${values.at(-1).toFixed(1)} °C`,4,12);
+    }
+    async function refreshMachines() {
+      const response=await fetch('/machines'), machines=await response.json();
+      $('machineSelect').innerHTML=machines.map(m=>`<option>${escapeHtml(m.machine_id)}</option>`).join('');
+      $('machines').innerHTML=machines.map((m,i)=>{
+        const history=historyByMachine[m.machine_id] ||= []; history.push(Number(m.temperature)); if(history.length>30)history.shift();
+        const status=m.status==='stopped'?'stopped':'running';
+        return `<article class="machine"><div class="machine-head"><h3>${escapeHtml(m.machine_id)}</h3><span class="status" style="color:${status==='stopped'?'var(--red)':'var(--green)'}">${status}</span></div><canvas id="chart-${i}"></canvas><div class="metrics"><span>Vibration</span><span>${Number(m.vibration).toFixed(2)} mm/s</span><span>Motor current</span><span>${Number(m.motor_current).toFixed(1)} A</span><span>Speed</span><span>${Math.round(m.speed_factor*100)}%</span><span>Last action</span><span>${escapeHtml(m.last_action)}</span></div></article>`;
+      }).join('');
+      machines.forEach((m,i)=>drawChart($(`chart-${i}`),historyByMachine[m.machine_id],machineColors[i%machineColors.length]));
+    }
+    async function refreshIncidents() {
+      const response=await fetch('/incidents'), incidents=await response.json();
+      if(!incidents.length){$('incidents').textContent='No incidents yet. Inject a fault to start the agent workflow.';return}
+      $('incidents').className=''; $('incidents').innerHTML=[...incidents].reverse().map(item=>{
+        const state=item.state, cls=state==='EXECUTED'?'executed':state==='REJECTED'?'rejected':'pending';
+        const timeline=(item.timeline||[]).map(t=>`<li><b>${escapeHtml(t.state)}</b> · ${escapeHtml(t.detail)}</li>`).join('');
+        const controls=state==='AWAITING_APPROVAL'?`<div class="actions"><button class="primary" onclick="decide('${escapeHtml(item.id)}','approve')">Approve</button><button class="danger" onclick="decide('${escapeHtml(item.id)}','reject')">Reject</button></div>`:'';
+        return `<article class="incident"><div class="row"><b>${escapeHtml(item.machine_id)} · ${escapeHtml(item.action)}</b><span class="pill ${cls}">${escapeHtml(state)}</span></div><div class="muted">${escapeHtml(item.severity)} severity · confidence ${(item.confidence*100).toFixed(0)}%</div><div>${escapeHtml(item.rationale)}</div><ul class="timeline">${timeline}</ul>${controls}</article>`;
+      }).join('');
+    }
+    async function refreshTwin() {
+      const response=await fetch('/twin'),data=await response.json();$('twinBackend').textContent=`${data.backend} · factory.usda`;
+      $('twinMap').innerHTML=data.machines.map(m=>{const color=['high','critical'].includes(m.severity)?'var(--red)':m.severity==='none'?'var(--green)':'var(--amber)';return `<div class="twin-node"><i style="background:${color};color:${color}"></i><b>${escapeHtml(m.machine_id)}</b><div>${escapeHtml(m.status)}</div><div>${Number(m.temperature).toFixed(1)} °C · ${escapeHtml(m.severity)}</div></div>`}).join('');
+    }
+    window.decide=async(id,decision)=>{const res=await fetch(`/incidents/${encodeURIComponent(id)}/${decision}`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({approver:'dashboard operator'})});if(!res.ok)alert((await res.json()).detail||'Request failed');await refreshIncidents()};
+    $('injectButton').onclick=async()=>{const payload={machine_id:$('machineSelect').value,fault_type:$('faultSelect').value};const res=await fetch('/faults',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});const body=await res.json();$('faultNotice').textContent=res.ok?`${body.fault_type} injected`:(body.detail||'Failed');};
+    async function initialize(){try{const status=await (await fetch('/status')).json();$('modeBanner').textContent=`LLM ${status.llm_mode} · Embeddings ${status.embedding_mode}`;await refreshMachines();await refreshIncidents();await refreshTwin();}catch(e){$('modeBanner').textContent='Backend unavailable'}setInterval(()=>refreshMachines().catch(()=>{}),1000);setInterval(()=>refreshIncidents().catch(()=>{}),1500);setInterval(()=>refreshTwin().catch(()=>{}),2000);const source=new EventSource('/events');source.onmessage=event=>{const msg=JSON.parse(event.data);const feed=$('feed');if(feed.querySelector('.notice'))feed.innerHTML='';const summary=msg.payload?.title||msg.payload?.action||msg.payload?.metric||msg.payload?.fault_type||JSON.stringify(msg.payload);const row=document.createElement('div');row.className='event';row.innerHTML=`<strong>${escapeHtml(msg.sender)}</strong> → ${escapeHtml(msg.receiver)} <span class="muted">${escapeHtml(msg.type)}</span><br>${escapeHtml(summary)} <span class="muted">${escapeHtml(msg.correlation_id).slice(0,18)}</span>`;feed.prepend(row);while(feed.children.length>80)feed.lastElementChild.remove();};}
+    initialize();
+  </script>
+</body>
+</html>

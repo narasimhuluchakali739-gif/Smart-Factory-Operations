@@ -1,0 +1,12 @@
+{
+    "cSpell.words": [
+        "dotenv",
+        "fastapi",
+        "httpx",
+        "numpy",
+        "pydantic",
+        "pytest",
+        "scikit",
+        "uvicorn"
+    ]
+}
